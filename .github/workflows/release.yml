@@ -32,6 +32,8 @@ jobs:
         run: |
           $hits = git grep -n -I -E 'github[.]com/OWNER/|"OWNER/' -- . ':!.github/workflows/release.yml'
           if ($hits) { $hits | Write-Host; throw 'Replace OWNER with the GitHub account that hosts LyricSky before releasing.' }
+          # git grep exits with 1 when it finds nothing: that is the good case here
+          exit 0
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
