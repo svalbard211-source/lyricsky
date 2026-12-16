@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>LyricSky</AssemblyName>
+    <RootNamespace>LyricSky</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Product>LyricSky</Product>
+    <Title>LyricSky</Title>
+    <Description>Synced lyrics for whatever is playing on Windows, with a 3D karaoke full screen.</Description>
+    <Authors>LyricSky contributors</Authors>
+    <Copyright>Copyright (c) LyricSky contributors</Copyright>
+    <Version>1.0.0</Version>
+    <RepositoryUrl>https://github.com/svalbard211-source/lyricsky</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- pas de .pdb ni de documentation XML des paquets dans le dossier publié -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <AllowedReferenceRelatedFileExtensions>.none</AllowedReferenceRelatedFileExtensions>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
+    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <Resource Include="app.ico" />
+    <!-- the full-screen page, its 3D dragon and its textures: plain files in a web\ folder next to the app -->
+    <None Include="web\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- voice detector used to line lyrics up with the singing (Spleeter 2stems, vocals part, converted to ONNX) -->
+    <None Include="vocals.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- licenses travel with the app -->
+    <None Include="..\LICENSE" Link="licenses\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\THIRD-PARTY-NOTICES.md" Link="licenses\THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <PropertyGroup>
+    <PkgRoot Condition="'$(NuGetPackageRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))</PkgRoot>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PkgRoot)' != ''">
+    <None Include="$(PkgRoot)microsoft.ml.onnxruntime/1.22.0/ThirdPartyNotices.txt" Link="licenses\onnxruntime-ThirdPartyNotices.txt" Condition="Exists('$(PkgRoot)microsoft.ml.onnxruntime/1.22.0/ThirdPartyNotices.txt')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- the .NET runtime ships inside the app (self-contained): its license and third-party notices travel with it -->
+    <None Include="$(PkgRoot)microsoft.netcore.app.runtime.win-x64/$(BundledNETCoreAppPackageVersion)/LICENSE.TXT" Link="licenses\dotnet-LICENSE.txt" Condition="'$(RuntimeIdentifier)' == 'win-x64' And Exists('$(PkgRoot)microsoft.netcore.app.runtime.win-x64/$(BundledNETCoreAppPackageVersion)/LICENSE.TXT')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="$(PkgRoot)microsoft.netcore.app.runtime.win-x64/$(BundledNETCoreAppPackageVersion)/THIRD-PARTY-NOTICES.TXT" Link="licenses\dotnet-THIRD-PARTY-NOTICES.txt" Condition="'$(RuntimeIdentifier)' == 'win-x64' And Exists('$(PkgRoot)microsoft.netcore.app.runtime.win-x64/$(BundledNETCoreAppPackageVersion)/THIRD-PARTY-NOTICES.TXT')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="$(PkgRoot)microsoft.web.webview2/1.0.4370.26/NOTICE.txt" Link="licenses\webview2-NOTICE.txt" Condition="Exists('$(PkgRoot)microsoft.web.webview2/1.0.4370.26/NOTICE.txt')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <!-- native engines stay as separate files next to the app -->
+  <Target Name="NativeBeside" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'onnxruntime' Or '%(Filename)' == 'onnxruntime_providers_shared' Or '%(Filename)' == 'Microsoft.ML.OnnxRuntime' Or '%(Filename)' == 'System.Numerics.Tensors'" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').Contains('whisper')) Or $([System.String]::Copy('%(Filename)').Contains('ggml'))" ExcludeFromSingleFile="true" />
+      <!-- only win-x64 is shipped: drop the other platforms' native files, import libraries and docs -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'$(RuntimeIdentifier)' != '' And $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes')) And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('$(RuntimeIdentifier)'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.lib' Or '%(Extension)' == '.xml' Or '%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+  <!-- WebView2 also ships a Windows Forms control the app does not use -->
+  <Target Name="DropWebView2WinForms" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
+</Project>

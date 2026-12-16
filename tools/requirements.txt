@@ -1,0 +1,6 @@
+# Version ranges the scripts are written for (torch.onnx.export(..., dynamo=False) needs torch 2.5 or later).
+# The exact versions used for the shipped vocals.onnx were not recorded.
+numpy>=1.26,<3
+torch>=2.5,<3
+onnx>=1.16,<2
+tensorflow>=2.15,<3

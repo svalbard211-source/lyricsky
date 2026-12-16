@@ -1,0 +1,22 @@
+Block textures: cubes-atlas.png and cubes-water.png
+====================================================
+
+These two images are an adaptation of textures from the "Pixel Perfection"
+texture pack by XSSheep (Hugh Rutland), with contributions by Toby109tt,
+tacotexmex and devurandom:
+https://github.com/minetest-texture-packs/pixel-perfection
+
+Changes made for LyricSky: the textures were assembled into a single strip
+(cubes-atlas.png) and an animated water strip (cubes-water.png), and the side
+faces of the grass block and of the snowy block were recomposed.
+
+Both the original pack and this adaptation are licensed under the
+Creative Commons Attribution-ShareAlike 4.0 International license (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+
+You may share and adapt these images, including commercially, as long as you
+give appropriate credit, indicate changes, and distribute your contributions
+under the same license. No warranties are given.
+
+Only these two image files are under CC BY-SA 4.0. The code that displays
+them (karaoke.html and the rest of LyricSky) is under the MIT license.

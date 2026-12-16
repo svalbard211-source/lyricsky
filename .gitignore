@@ -1,0 +1,33 @@
+# build output
+bin/
+obj/
+out/
+publish/
+*.pdb
+*.user
+.vs/
+installer/Output/
+installer/deps/
+
+# files an older build used to write next to itself (never commit them: they hold listening history)
+*.log
+*.part
+*.wav
+lyrics/
+paroles/
+calage/
+regard/
+decalages.json
+offsets.json
+apercu*.png
+
+# optional models are downloaded at runtime, never committed
+whisper-*.bin
+ggml-*.bin
+*-kim.onnx
+Kim_Vocal_2.onnx
+
+# python helpers in tools/
+__pycache__/
+*.pyc
+.venv/

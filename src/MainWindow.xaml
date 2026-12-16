@@ -1,0 +1,201 @@
+<Window x:Class="LyricSky.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:LyricSky"
+        Title="LyricSky" Icon="app.ico"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="True" ResizeMode="NoResize"
+        Width="460" Height="226" MinWidth="280" MinHeight="130"
+        FontFamily="Segoe UI">
+    <Window.Resources>
+        <Style x:Key="IconButton" TargetType="Button">
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="Foreground" Value="#D0FFFFFF"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="B" CornerRadius="13" Background="#33000000">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="B" Property="Background" Value="#40FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Card">
+        <!-- fond : pochette floutée + voile sombre -->
+        <Rectangle x:Name="BaseFill" Fill="#F0141418"/>
+        <Image x:Name="BgImage" Stretch="UniformToFill" Margin="-40" Opacity="0.9">
+            <Image.Effect>
+                <BlurEffect Radius="45" KernelType="Gaussian"/>
+            </Image.Effect>
+        </Image>
+        <!-- plein écran : fond flouté calculé une seule fois (pas de flou recalculé à chaque image) -->
+        <Image x:Name="KBg" Stretch="UniformToFill" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+            <Image.RenderTransform><ScaleTransform x:Name="KBgScale" ScaleX="1.06" ScaleY="1.06"/></Image.RenderTransform>
+        </Image>
+        <Rectangle x:Name="Veil">
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#99000000" Offset="0"/>
+                    <GradientStop Color="#C8000000" Offset="1"/>
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+        <Border x:Name="Outline" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="14"/>
+        <!-- mode animé : le décor du plein écran, en petit (page web dessinée dans la fenêtre) -->
+        <Grid x:Name="MiniHost" Visibility="Collapsed"/>
+
+        <Grid x:Name="Main" Margin="14,12,12,4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- en-tête : pochette, titre, artiste -->
+            <Grid x:Name="Header">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Width="80" Height="80" CornerRadius="10" Background="#22FFFFFF" VerticalAlignment="Center">
+                    <Border.Effect>
+                        <DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.5"/>
+                    </Border.Effect>
+                    <Border CornerRadius="10">
+                        <Border.Background>
+                            <ImageBrush x:Name="CoverBrush" Stretch="UniformToFill"/>
+                        </Border.Background>
+                    </Border>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="14,0,8,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="TitleText" Text="LyricSky" Foreground="White" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ArtistText" Text="" Foreground="#A8FFFFFF" FontSize="13.5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Grid Grid.Column="2" VerticalAlignment="Stretch" MinWidth="90">
+                    <!-- petites barres qui bougent avec la musique -->
+                    <StackPanel x:Name="Bars" Orientation="Horizontal" Height="28" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,4,0">
+                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#9B5CFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#9B5CFF"/></Rectangle.Effect></Rectangle>
+                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#C34BFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#C34BFF"/></Rectangle.Effect></Rectangle>
+                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#EF448C" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#EF448C"/></Rectangle.Effect></Rectangle>
+                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF6B6B" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF6B6B"/></Rectangle.Effect></Rectangle>
+                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF9A46" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF9A46"/></Rectangle.Effect></Rectangle>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <!-- paroles : toutes à la même taille, la liste défile en douceur -->
+            <Grid x:Name="LyricsArea" Grid.Row="1" Margin="0,10,0,0" ClipToBounds="True">
+                <!-- un Canvas ne limite pas la hauteur : la liste n'est plus coupée quand elle glisse -->
+                <Canvas>
+                    <StackPanel x:Name="LyricsStack">
+                        <StackPanel.RenderTransform><TranslateTransform x:Name="Scroll"/></StackPanel.RenderTransform>
+                    </StackPanel>
+                </Canvas>
+            </Grid>
+        </Grid>
+
+        <!-- plein écran façon karaoké : les paroles en très grand au centre (construites dans le code) -->
+        <!-- lumières derrière les paroles : halo, particules, vague lumineuse (construites dans le code) -->
+        <Grid x:Name="KFx" Visibility="Collapsed" IsHitTestVisible="False" ClipToBounds="True"/>
+        <Grid x:Name="KStage" Visibility="Collapsed" ClipToBounds="True"/>
+        <!-- plein écran : petite pochette, titre, artiste et barres dans le coin en haut à gauche
+             (aucun effet d'ombre ici : sur un grand écran chaque effet serait recalculé à chaque image) -->
+        <StackPanel x:Name="KHeader" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed">
+            <Border Width="112" Height="112" CornerRadius="16" Background="#22FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1">
+                <Border CornerRadius="16">
+                    <Border.Background>
+                        <ImageBrush x:Name="KCoverBrush" Stretch="UniformToFill"/>
+                    </Border.Background>
+                </Border>
+            </Border>
+            <StackPanel Margin="22,0,0,0" VerticalAlignment="Center" MaxWidth="760">
+                <TextBlock x:Name="KTitle" Text="LyricSky" Foreground="White" FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="KArtist" Text="" Foreground="#A8FFFFFF" FontSize="19" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                <StackPanel x:Name="KBars" Orientation="Horizontal" Height="28" HorizontalAlignment="Left" Margin="-1.5,10,0,0">
+                    <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#9B5CFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"></Rectangle>
+                    <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#C34BFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"></Rectangle>
+                    <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#EF448C" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"></Rectangle>
+                    <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF6B6B" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"></Rectangle>
+                    <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF9A46" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"></Rectangle>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+        <!-- plein écran : fine ligne d'avancement de la chanson tout en bas -->
+        <Rectangle x:Name="KProgress" Height="3" Width="0" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="Collapsed"/>
+
+        <!-- boutons de fenêtre, visibles au survol : réduire, plein écran, fermer -->
+        <StackPanel x:Name="Buttons" Orientation="Vertical" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,12,0" Opacity="0" IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource IconButton}" Content="&#xE921;" ToolTip="{x:Static local:Strings.Minimize}" Click="Minimize_Click"/>
+                <Button x:Name="FullButton" Style="{StaticResource IconButton}" Content="&#xE740;" ToolTip="{x:Static local:Strings.FullScreen}" Click="Full_Click"/>
+                <Button Style="{StaticResource IconButton}" Content="&#xE8BB;" ToolTip="{x:Static local:Strings.Close}" Click="Close_Click"/>
+            </StackPanel>
+            <!-- en dessous : petite fenêtre animée, bords de l'écran lumineux, écoute du son du PC -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
+                <Button x:Name="AnimButton" Style="{StaticResource IconButton}" Content="&#xE790;" ToolTip="{x:Static local:Strings.AnimatedWindow}" Click="Anim_Click"/>
+                <Button x:Name="EdgeButton" Style="{StaticResource IconButton}" Content="&#xE7F4;" ToolTip="{x:Static local:Strings.GlowingEdges}" Click="Edge_Click"/>
+                <Button x:Name="ListenButton" Style="{StaticResource IconButton}" Content="&#xE767;" Click="Listen_Click"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- commandes compactes sur une seule ligne, visibles au survol -->
+        <Grid x:Name="Controls" VerticalAlignment="Bottom" Height="52" Opacity="0" IsHitTestVisible="False">
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#00000000" Offset="0"/>
+                    <GradientStop Color="#D0000000" Offset="0.45"/>
+                </LinearGradientBrush>
+            </Grid.Background>
+            <Grid x:Name="ControlsInner" VerticalAlignment="Bottom" Margin="12,0,22,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource IconButton}" Content="&#xE892;" ToolTip="{x:Static local:Strings.Previous}" Click="Prev_Click" Width="26" Height="26" FontSize="10" Margin="0"/>
+                    <Button x:Name="PlayButton" Style="{StaticResource IconButton}" Content="&#xE769;" ToolTip="{x:Static local:Strings.PlayPause}" Click="PlayPause_Click" Width="30" Height="30" FontSize="12" Margin="6,0"/>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE893;" ToolTip="{x:Static local:Strings.Next}" Click="Next_Click" Width="26" Height="26" FontSize="10" Margin="0"/>
+                </StackPanel>
+                <TextBlock x:Name="ElapsedText" Grid.Column="1" Text="0:00" Foreground="#C0FFFFFF" FontSize="11" VerticalAlignment="Center" Margin="12,0,6,0"/>
+                <Grid x:Name="SeekTrack" Grid.Column="2" Height="16" Background="Transparent" Cursor="Hand">
+                    <Border Height="3" CornerRadius="1.5" Background="#38FFFFFF" VerticalAlignment="Center"/>
+                    <Border x:Name="SeekFill" Height="3" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Width="0">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#9B5CFF" Offset="0"/>
+                                <GradientStop Color="#EF448C" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Ellipse x:Name="SeekThumb" Width="9" Height="9" Fill="White" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock x:Name="TotalText" Grid.Column="3" Text="0:00" Foreground="#C0FFFFFF" FontSize="11" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            </Grid>
+        </Grid>
+
+        <!-- téléchargement des modèles de voix en arrière-plan : avancement, discret -->
+        <TextBlock x:Name="DownloadText" Visibility="Collapsed" IsHitTestVisible="False" VerticalAlignment="Top" HorizontalAlignment="Left"
+                   Margin="14,4,0,0" FontSize="10.5" Foreground="#C0FFFFFF"/>
+
+        <!-- poignée de redimensionnement discrète, visible au survol -->
+        <Path x:Name="Grip" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,5,5"
+              Data="M10,0 L10,10 L0,10 Z" Fill="#40FFFFFF" Opacity="0" Cursor="SizeNWSE"/>
+    </Grid>
+</Window>

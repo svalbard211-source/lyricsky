@@ -1,0 +1,185 @@
+# Builds LyricSky on Windows and publishes a GitHub Release when a tag like v1.2.3 is pushed.
+# Attached to the release: the installer, a portable zip, and their SHA-256 checksums.
+# Run it by hand (Actions tab > Release > Run workflow) to get the same files as a build artifact, without a release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Nothing by default; each job asks only for what it needs.
+# Third-party actions are pinned to a full commit SHA (the tag is noted next to it).
+permissions: {}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The placeholder account name must be replaced before anything is released (see "For maintainers" in the README):
+      # the app sends this link to LRCLIB, uses it for the new-version check, and the installer shows it.
+      - name: Refuse to release with the placeholder account name
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $hits = git grep -n -I -E 'github[.]com/OWNER/|"OWNER/' -- . ':!.github/workflows/release.yml'
+          if ($hits) { $hits | Write-Host; throw 'Replace OWNER with the GitHub account that hosts LyricSky before releasing.' }
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          # a build run by hand is a test build: version 0.0.0-dev, which never looks for (or offers) a newer version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME.TrimStart('v') } else { $v = '0.0.0-dev' }
+          # the assembly version needs digits only (1.2.3); anything after a dash is dropped for it
+          $num = ($v -split '-')[0]
+          if ($num -notmatch '^\d+\.\d+\.\d+$') { throw "Tag must look like v1.2.3, got '$env:GITHUB_REF_NAME'" }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VERSION_NUM=$num" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Publish (self-contained, win-x64)
+        shell: pwsh
+        run: >
+          dotnet publish src/LyricSky.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
+          -p:Version=$env:VERSION_NUM -p:InformationalVersion=$env:VERSION
+          -o publish
+
+      - name: Check the published folder
+        shell: pwsh
+        run: |
+          $need = 'LyricSky.exe', 'vocals.onnx', 'onnxruntime.dll', 'web\karaoke.html', 'web\dragon.bin', 'web\textures\cubes-atlas.png', 'licenses\THIRD-PARTY-NOTICES.md', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt'
+          foreach ($f in $need) { if (-not (Test-Path (Join-Path publish $f))) { throw "missing from publish: $f" } }
+          if (-not (Get-ChildItem publish -Recurse -Filter '*whisper*.dll')) { throw 'missing whisper native library' }
+          # native libraries stay next to the exe: nothing is unpacked to %TEMP% at start (some antivirus tools block that)
+          if (-not (Test-Path publish\wpfgfx_cor3.dll)) { throw 'WPF native libraries should sit next to LyricSky.exe' }
+          Get-ChildItem publish -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      # The installer downloads the voice models itself: its addresses, sizes and checksums must be the app's
+      - name: Check that the installer and the app fetch the same voice models
+        shell: pwsh
+        run: |
+          $cs = Get-Content src/Models.cs -Raw
+          $iss = Get-Content installer/LyricSky.iss -Raw
+          $want = @()
+          $want += [regex]::Matches($cs, '"([0-9A-Fa-f]{64})"') | ForEach-Object { $_.Groups[1].Value }
+          $want += [regex]::Matches($cs, '"(https://[^"]+|[^"/]+\.(?:bin|onnx))"') | ForEach-Object { $_.Groups[1].Value }
+          $want += [regex]::Matches($cs, ', (\d[\d_]{6,}),') | ForEach-Object { '"' + ($_.Groups[1].Value -replace '_', '') + '"' }
+          if ($want.Count -ne 13) { throw "expected 13 model values in src/Models.cs, found $($want.Count)" }
+          foreach ($w in $want) { if (-not $iss.Contains($w)) { throw "installer/LyricSky.iss is missing $w (from src/Models.cs)" } }
+
+      - name: Download Microsoft runtimes for the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer/deps | Out-Null
+          Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile installer/deps/vc_redist.x64.exe
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile installer/deps/MicrosoftEdgeWebview2Setup.exe
+          foreach ($f in Get-ChildItem installer/deps) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "$($f.Name): not signed by Microsoft" }
+          }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Host }
+          & $iscc "/DAppVersion=$env:VERSION" "/DPublishDir=..\publish" "/DDepsDir=deps" installer\LyricSky.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+
+      - name: Portable zip and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "installer\Output\LyricSky-Setup-$env:VERSION.exe" dist\
+          Compress-Archive -Path publish\* -DestinationPath "dist\LyricSky-$env:VERSION-portable-win-x64.zip"
+          # the list is built first, then written: SHA256SUMS.txt must never hash itself
+          $sums = Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          if (@($sums).Count -ne 2) { throw "expected 2 files to checksum, got $(@($sums).Count)" }
+          Set-Content -Path dist\SHA256SUMS.txt -Value $sums -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LyricSky-${{ env.VERSION }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Installs the setup file on a clean Windows machine, exactly as a user would (silently), then runs the app.
+  test-install:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LyricSky-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Install, run, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -Filter 'LyricSky-Setup-*.exe' | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          Get-Content install.log -Tail 40
+          if ($p.ExitCode -ne 0) { throw "setup exit code $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\LyricSky'
+          $exe = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter LyricSky.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw 'LyricSky.exe not installed' }
+          "installed: $($exe.FullName)"
+          $models = Join-Path $env:LOCALAPPDATA 'LyricSky\models'
+          if (Test-Path $models) { Get-ChildItem $models | Select-Object Name, Length | Format-Table -AutoSize } else { Write-Warning 'no models folder (download failed or skipped)' }
+          $app = Start-Process $exe.FullName -ArgumentList '--log' -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) { Get-ChildItem (Join-Path $env:LOCALAPPDATA 'LyricSky') -Recurse -Filter *.log | Get-Content -Tail 60; throw "LyricSky exited early (code $($app.ExitCode))" }
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'LyricSky') -Recurse -Filter *.log | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          $crash = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'LyricSky') -Recurse -Filter 'crash*.log' -ErrorAction SilentlyContinue
+          if ($crash) { $crash | Get-Content; throw 'crash log written' }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+          $un = Get-ChildItem $exe.DirectoryName -Filter 'unins*.exe' | Select-Object -First 1
+          $u = Start-Process $un.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exit code $($u.ExitCode)" }
+          Start-Sleep -Seconds 5
+          if (Test-Path $exe.FullName) { throw 'exe still there after uninstall' }
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'LyricSky')) { Write-Warning 'data folder still there after uninstall' }
+          'install / run / uninstall OK'
+
+  # Only this job can write to the repository, and it runs no build tool: it attaches the files built above.
+  release:
+    needs: [build, test-install]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LyricSky-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          name: LyricSky ${{ needs.build.outputs.version }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          # a tag like v1.2.0-beta.1 makes a pre-release, which is never offered as the latest version
+          prerelease: ${{ contains(needs.build.outputs.version, '-') }}
+          make_latest: ${{ !contains(needs.build.outputs.version, '-') }}
