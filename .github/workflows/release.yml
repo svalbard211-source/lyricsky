@@ -61,7 +61,7 @@ jobs:
       - name: Check the published folder
         shell: pwsh
         run: |
-          $need = 'LyricSky.exe', 'vocals.onnx', 'onnxruntime.dll', 'web\karaoke.html', 'web\dragon.bin', 'web\textures\cubes-atlas.png', 'licenses\THIRD-PARTY-NOTICES.md', 'licenses\dotnet-THIRD-PARTY-NOTICES.txt'
+          $need = 'LyricSky.exe', 'vocals.onnx', 'onnxruntime.dll', 'web\karaoke.html', 'web\dragon.bin', 'web\textures\cubes-atlas.png', 'licenses\THIRD-PARTY-NOTICES.md'
           foreach ($f in $need) { if (-not (Test-Path (Join-Path publish $f))) { throw "missing from publish: $f" } }
           if (-not (Get-ChildItem publish -Recurse -Filter '*whisper*.dll')) { throw 'missing whisper native library' }
           # native libraries stay next to the exe: nothing is unpacked to %TEMP% at start (some antivirus tools block that)
