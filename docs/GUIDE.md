@@ -42,7 +42,7 @@ Everything runs on your PC. LyricSky has no account, no analytics and no server 
 
 To line lyrics up with the singing, LyricSky listens to your PC's sound output (all of it, not only the music app). That audio is analyzed in memory and thrown away: it is never recorded or sent anywhere. With Whisper, though, the **words Whisper hears** in a song that has no lyrics online are written down as lyrics and kept in the local lyrics cache; if a video or a call plays at the same time, its words can end up there too. The speaker button at the top right of the window turns listening off completely (lyrics then just follow the player's clock). A video or a call playing at the same time can also confuse the timing.
 
-LyricSky keeps its settings, a cache of lyrics it already found or heard (the 3,000 most recent songs), and the voice models in `%LOCALAPPDATA%\LyricSky`. Uninstalling removes that folder.
+LyricSky keeps its settings, a cache of lyrics it already found or heard (the 3,000 most recent songs), the list of songs whose timing is already checked, and the voice models in `%LOCALAPPDATA%\LyricSky`. Uninstalling removes that folder.
 
 No log is written by default. If you need one to report a bug, start `LyricSky.exe --log`; the log (it includes song titles) goes to `%LOCALAPPDATA%\LyricSky\logs`.
 
@@ -53,7 +53,7 @@ Besides the small voice model it ships with, LyricSky uses three bigger models (
 - **Whisper** (OpenAI, small and large-v3-turbo) to hear the words and line lyrics up word by word, and to write the lyrics of songs that have none online. Whisper needs a processor with **AVX2** (most PCs of the last ten years; some Pentium and Celeron chips lack it); without it, Whisper is simply not downloaded.
 - **Kim Vocal 2** (Kimberley Jensen, from the Ultimate Vocal Remover project, 67 MB), a more precise voice detector. It has no published license, so LyricSky never ships it: it is always fetched from its authors' public release.
 
-If a model is still missing (portable version, no Internet during installation), LyricSky downloads it by itself in the background, with a small progress line in the window that never gets in the way, and tries again later if that fails. Until then it works with its built-in model. Every file comes from a fixed version (never a moving branch) and is checked against its size and a SHA-256 checksum written in LyricSky's code before use. The models run on the processor, so expect some fan noise on a laptop while a song is being transcribed.
+If a model is still missing (portable version, no Internet during installation), LyricSky downloads it by itself in the background, with a small progress line in the window that never gets in the way, and tries again later if that fails. Until then it works with its built-in model. Every file comes from a fixed version (never a moving branch) and is checked against its size and a SHA-256 checksum written in LyricSky's code before use. The models run on the processor, so expect some fan noise on a laptop while a song is being transcribed. They are only loaded while a song needs them and are then removed from memory; a song whose timing has been confirmed is not listened to again.
 
 ## Troubleshooting
 

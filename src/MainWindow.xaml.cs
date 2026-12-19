@@ -26,7 +26,8 @@ public partial class MainWindow : Window
 
     class Word
     {
-        public string Text = ""; public double Start, End; public Run? Run;
+        public string Text = ""; public double Start, End;
+        public List<GlyphRunDrawing>? Ink; public Brush? Paint;   // petite fenêtre : les morceaux de texte dessinés de ce mot, et leur couleur du moment
         // plein écran : chaque mot est un bloc à part, avec sa couleur et son rebond
         public TextBlock? Tb; public ScaleTransform? Sc; public Color Col; public int State;
     }
@@ -79,13 +80,16 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         Closing += (_, _) => SaveSettings();
         // remise en avant à la main depuis la barre des tâches
-        StateChanged += (_, _) => { if (WindowState == WindowState.Normal) { _userMin = false; _autoMin = false; } };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Normal) { _userMin = false; _autoMin = false; } Pace(); };
+        DpiChanged += (_, e) => BackdropCache.RenderAtScale = e.NewDpi.DpiScaleX;
+        SourceInitialized += (_, _) => MiniRender();
         Card.SizeChanged += (_, _) => UpdateClip();
         MouseLeftButtonDown += OnMouseDown;
         Grip.MouseLeftButtonDown += OnGripDown;
         _timer.Tick += async (_, _) => await Tick();
         SetupSeek();
-        CompositionTarget.Rendering += OnFrame;
+        _idle.Tick += (_, _) => OnFrame(null, EventArgs.Empty);
+        CompositionTarget.Rendering += OnFrame; _paced = true;
         SetMessage(Strings.WaitingForMusic);
         if (AppInfo.LogEnabled)
             try { Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!); if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 2_000_000) File.Move(LogPath, LogPath + ".old", true); } catch { }
@@ -125,6 +129,15 @@ public partial class MainWindow : Window
 
     // ---------- fenêtre ----------
     void UpdateClip() => Card.Clip = _karaoke && !_webMode ? null : new RectangleGeometry(new Rect(0, 0, Card.ActualWidth, Card.ActualHeight), 14, 14);
+
+    // La petite fenêtre est transparente : avec la carte graphique, chaque image devait être recopiée vers la mémoire. Dessinée
+    // directement par le processeur, elle ne prend plus rien à la carte graphique (jeux) et bien moins de mémoire. Le décor
+    // animé (page web) et le plein écran de secours gardent la carte graphique ; le plein écran a sa propre fenêtre.
+    void MiniRender()
+    {
+        if (PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource { CompositionTarget: { } t })
+            t.RenderMode = _settings.Anim ? System.Windows.Interop.RenderMode.Default : System.Windows.Interop.RenderMode.SoftwareOnly;
+    }
 
     static void Fade(UIElement el, double to) =>
         el.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(180)));
@@ -300,7 +313,7 @@ public partial class MainWindow : Window
             double target = _playing ? 4 + 22 * Math.Clamp(_level * 1.15, 0, 1) * wobble : 4;
             _barH[i] += (target - _barH[i]) * Math.Min(1, dt * 18);
             if (_karaoke) ((System.Windows.Shapes.Rectangle)KBars.Children[i]).Height = Math.Round(_barH[i], 1);
-            else ((System.Windows.Shapes.Rectangle)Bars.Children[i]).Height = Math.Round(_barH[i], 1);
+            else ((Bar)Bars.Children[i]).Level = Math.Round(_barH[i], 1);
         }
     }
 
@@ -452,7 +465,6 @@ public partial class MainWindow : Window
         {
             // la page s'arrête (plus rien à dessiner) ; elle sera rechargée à la prochaine ouverture
             _webMode = false; _webReady = false;
-            if (_vs == null) _spec.Stop();   // le calage des paroles continue d'écouter le son
             Boost(false);
             try { _web?.CoreWebView2?.Navigate("about:blank"); } catch { }
         }
@@ -783,6 +795,8 @@ public partial class MainWindow : Window
         { Left = l; Top = t; }
         else { Left = wa.Right - Width - 24; Top = wa.Bottom - Height - 24; }
         UpdateClip();
+        BackdropCache.RenderAtScale = VisualTreeHelper.GetDpi(this).DpiScaleX;   // même finesse que l'écran : rien ne change à l'œil
+        LoadAlignDone();
         try
         {
             _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -792,8 +806,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Log("media sessions (SMTC) unavailable: " + ex.Message); SetMessage(Strings.MediaUnavailable); }
         _timer.Start();
-        StartVoiceSync();
         StartTranscriber();
+        StartVoiceSync();   // seulement si Whisper manque
         _ = KeepModelsReady();
         _ = CheckForUpdate();
         if (_settings.Anim) _ = StartMini();
@@ -851,13 +865,18 @@ public partial class MainWindow : Window
         return best;
     }
 
-    // L'écoute du son du PC (calage des paroles, décor) s'arrête quand rien ne joue depuis 30 s, et reprend avec la musique.
-    DateTime _lastPlayingAt = DateTime.UtcNow;
+    // L'écoute du son du PC (calage des paroles, décor) s'arrête quand rien ne joue depuis 30 s, ou quand plus rien ne s'en
+    // sert depuis 10 s (morceau déjà calé), et reprend au besoin.
+    DateTime _lastPlayingAt = DateTime.UtcNow, _soundNeededAt = DateTime.UtcNow;
     void IdleListening()
     {
         if (_playing) _lastPlayingAt = DateTime.UtcNow;
         bool needed = _karaoke || _miniReady || _edges.On;
-        if (_playing && !_spec.Running && (_vs != null || _tr != null || needed)) _spec.Start();
+        _spec.Analysing = needed;
+        bool listening = _tr?.On == true || (_vs != null && _tr?.Ready != true);
+        if (needed || listening) _soundNeededAt = DateTime.UtcNow;
+        if (_playing && !_spec.Running && (listening || needed)) _spec.Start();
+        else if (_spec.Running && DateTime.UtcNow - _soundNeededAt > TimeSpan.FromSeconds(10)) { _spec.Stop(); Log("sound capture paused: not needed"); }
         else if (!_playing && _spec.Running && !needed && DateTime.UtcNow - _lastPlayingAt > TimeSpan.FromSeconds(30))
         { _spec.Stop(); Log("sound capture paused: nothing is playing"); }
     }
@@ -1170,7 +1189,7 @@ public partial class MainWindow : Window
     }
     void Anim_Click(object s, RoutedEventArgs e)
     {
-        _settings.Anim = !_settings.Anim; SaveSettings(); ShowToggles();
+        _settings.Anim = !_settings.Anim; SaveSettings(); ShowToggles(); MiniRender();
         if (_settings.Anim) _ = StartMini(); else StopMini();
     }
     // Interrupteur de l'écoute du son du PC : coupée, aucune capture ne tourne (ni calage sur la voix, ni Whisper,
@@ -1239,9 +1258,11 @@ public partial class MainWindow : Window
         tr.Log = m => Dispatcher.BeginInvoke(() => Log(m));
         tr.Now = SharedNow;
         tr.Got = (key, segs) => Dispatcher.BeginInvoke(() => OnHeard(key, segs));
+        tr.Failed = () => Dispatcher.BeginInvoke(() => { _alignKey = ""; _listenKey = ""; StartVoiceSync(); });
         _tr = tr;
         _spec.Raw += tr.Feed;
-        _ = tr.Load(Models.PathOf(Models.WhisperSmall), Models.IsReady(Models.WhisperTurbo) ? Models.PathOf(Models.WhisperTurbo) : null);
+        tr.Load(Models.PathOf(Models.WhisperSmall), Models.IsReady(Models.WhisperTurbo) ? Models.PathOf(Models.WhisperTurbo) : null);
+        DropVoiceSync();
     }
     bool Listen(string key)
     {
@@ -1253,7 +1274,11 @@ public partial class MainWindow : Window
         return true;
     }
     // ---------- calage par les mots : les mots que Whisper entend sont retrouvés dans les paroles ----------
-    string _alignKey = ""; readonly List<double> _alignDeltas = new(); readonly HashSet<string> _alignDone = new(); int _alignWords, _alignConfirmed; double _alignPrev = double.NaN;
+    string _alignKey = ""; readonly List<double> _alignDeltas = new(); HashSet<string> _alignDone = new(); string _alignSig = ""; int _alignWords, _alignConfirmed; double _alignPrev = double.NaN;
+    // morceaux dont le calage est confirmé (avec l'empreinte des paroles) : gardés d'un lancement à l'autre, on ne les réécoute pas
+    static readonly string AlignDonePath = AppInfo.Sub("aligned.json");
+    void LoadAlignDone() { try { if (File.Exists(AlignDonePath)) _alignDone = JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(AlignDonePath)) ?? new(); } catch { } }
+    string AlignId(string key) => key + "\u0001" + _alignSig;
     void StartAlign(string key)
     {
         if (_tr == null || !_tr.Ready || !_settings.Listen) return;
@@ -1307,7 +1332,9 @@ public partial class MainWindow : Window
         {
             Log("word alignment: confirmed");
             if (_alignDone.Count >= 2000) _alignDone.Clear();   // la liste ne grossit pas sans fin sur une très longue session
-            _alignDone.Add(key); _alignKey = ""; _tr?.Stop();
+            _alignDone.Add(AlignId(key));
+            try { Directory.CreateDirectory(AppInfo.DataDir); File.WriteAllText(AlignDonePath, JsonSerializer.Serialize(_alignDone)); } catch { }
+            _alignKey = ""; _tr?.Stop();
         }
     }
 
@@ -1368,7 +1395,8 @@ public partial class MainWindow : Window
         AutoShow();
         _curIdx = int.MinValue;
         // paroles venues d'une base en ligne : Whisper écoute les mots chantés pour vérifier qu'elles tombent pile dessus
-        if (_isSynced && !IsHeard(found.Source) && !_alignDone.Contains(key)) StartAlign(key);
+        _alignSig = found.Synced == null ? "" : Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(found.Synced)), 0, 6);
+        if (_isSynced && !IsHeard(found.Source) && !_alignDone.Contains(AlignId(key))) StartAlign(key);
     }
 
     // paroles déjà trouvées : gardées sur le PC, elles s'affichent sans aucune attente la fois suivante
@@ -1431,9 +1459,16 @@ public partial class MainWindow : Window
     double _vsCand = double.NaN, _vsCandHeard; string _vsCandKey = "";
     // Kim Vocal 2, plus précis, sert dès qu'il est là ; sinon (pas encore téléchargé, ou qui ne se charge pas),
     // le modèle de voix inclus (Spleeter).
+    // Le calage par les mots (Whisper) est bien plus sûr : quand il est là, ce réseau n'est pas chargé, son réglage serait ignoré.
     void StartVoiceSync() => _ = StartVoiceSyncAsync();
+    void DropVoiceSync()
+    {
+        var vs = _vs; if (vs == null || _tr?.Ready != true) return;
+        _vs = null; _spec.Raw -= vs.Feed; vs.Dispose();
+    }
     async Task StartVoiceSyncAsync()
     {
+        if (_tr?.Ready == true) return;
         if (Models.IsReady(Models.KimVocal2) && await UseModel(Models.PathOf(Models.KimVocal2), true)) return;
         string spl = Path.Combine(AppDir, "vocals.onnx");
         if (File.Exists(spl)) await UseModel(spl, false); else Log("voice alignment: vocals.onnx is missing");
@@ -1495,6 +1530,7 @@ public partial class MainWindow : Window
         VoiceSync vs;
         try { vs = await Task.Run(() => new VoiceSync(path, mdx)); }
         catch (Exception ex) { Log($"voice alignment: {(mdx ? "Kim Vocal 2" : "Spleeter")} unavailable: {ex.Message}"); return false; }
+        if (_tr?.Ready == true) { vs.Dispose(); return true; }   // Whisper est arrivé pendant le chargement
         vs.Log = m => Dispatcher.BeginInvoke(() => Log(m));
         vs.Now = SharedNow;
         vs.ChunkDone = k => Dispatcher.BeginInvoke(() => AutoAlign(k));
@@ -1722,13 +1758,38 @@ public partial class MainWindow : Window
 
     bool _shownHover; double _shownWidth, _shownHeight;
 
+    // Rythme de l'affichage : à chaque image tant que quelque chose bouge ; au repos (pause, ou fenêtre réduite), quelques
+    // passages par seconde suffisent pour voir arriver la souris ou la reprise, et la carte graphique n'a plus rien à faire.
+    readonly DispatcherTimer _idle = new(DispatcherPriority.Render); bool _paced;
+    void Pace()
+    {
+        bool min = !_karaoke && WindowState == WindowState.Minimized;
+        bool rest = !_karaoke && !_edges.On && !_miniReady && (min || (!_playing && !_hover && _barH.All(h => h < 4.05)));
+        if (rest)
+        {
+            var every = TimeSpan.FromMilliseconds(min ? 200 : 33);
+            if (_idle.Interval != every) _idle.Interval = every;
+        }
+        if (rest != _paced) return;
+        _paced = !rest;
+        if (rest) { CompositionTarget.Rendering -= OnFrame; _idle.Start(); }
+        else { _idle.Stop(); CompositionTarget.Rendering += OnFrame; }
+    }
+
     DateTime _lastFrame = DateTime.UtcNow;
-    void OnFrame(object? s, EventArgs e)
+    void OnFrame(object? s, EventArgs e) { Frame(e); Pace(); }
+    void Frame(EventArgs e)
     {
         PublishState();
         if (_karaoke ? _kWin?.WindowState == WindowState.Minimized : WindowState == WindowState.Minimized) return;
         // Windows peut appeler ceci plusieurs fois pour la même image : on ne travaille (et on ne compte) qu'une fois par image
-        if (e is RenderingEventArgs re) { if (re.RenderingTime == _lastRenderTime) return; _lastRenderTime = re.RenderingTime; }
+        // petite fenêtre : 60 à 80 images par seconde suffisent (une image sur deux sur un écran 144 Hz), comme avant en pratique
+        if (e is RenderingEventArgs re)
+        {
+            if (re.RenderingTime == _lastRenderTime) return;
+            if (!_karaoke && !_miniReady && !_edges.On && (re.RenderingTime - _lastRenderTime).TotalMilliseconds is > 0 and < 12) return;
+            _lastRenderTime = re.RenderingTime;
+        }
         var nowF = DateTime.UtcNow; double dt = Math.Clamp((nowF - _lastFrame).TotalSeconds, 0, 0.1); _lastFrame = nowF;
         _frames++;
         long t0 = Stopwatch.GetTimestamp();
@@ -1773,24 +1834,30 @@ public partial class MainWindow : Window
         if (_isSynced && idx >= 0) PaintKaraoke(_lines[idx], pos);
     }
 
-    TextBlock MakeLine(Line ln, bool current)
+    FrameworkElement MakeLine(Line ln, bool current)
     {
         var tb = new TextBlock
         {
             FontSize = LyricSize, FontWeight = FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 3),
+            TextWrapping = TextWrapping.Wrap,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight, LineHeight = RowH,
-            Foreground = Brushes.White, Effect = Shadow,
+            Foreground = Brushes.White,
         };
         if (current && _isSynced && ln.Words.Count > 0)
         {
+            var marks = new Brush[ln.Words.Count];
             for (int i = 0; i < ln.Words.Count; i++)
             {
-                var r = new Run(ln.Words[i].Text + (i + 1 < ln.Words.Count ? " " : "")) { Foreground = Dim };
-                ln.Words[i].Run = r; tb.Inlines.Add(r);
+                // chaque mot est composé avec sa propre couleur repère, pour retrouver ensuite ses morceaux dans le dessin
+                marks[i] = Freeze(new SolidColorBrush(Color.FromArgb(255, 1, (byte)(i >> 8), (byte)i)));
+                ln.Words[i].Ink = null; ln.Words[i].Paint = Dim;
+                tb.Inlines.Add(new Run(ln.Words[i].Text + (i + 1 < ln.Words.Count ? " " : "")) { Foreground = marks[i] });
             }
+            foreach (var w in ln.Words) w.Ink = new();
+            return new SungLine(tb, marks, Shadow, (i, d) => { var w = ln.Words[i]; d.ForegroundBrush = w.Paint; w.Ink!.Add(d); }) { Margin = new Thickness(0, 0, 0, 3) };
         }
-        else tb.Text = ln.Text.Length == 0 ? " " : ln.Text;
+        tb.Text = ln.Text.Length == 0 ? " " : ln.Text;
+        tb.Margin = new Thickness(0, 0, 0, 3); tb.Effect = Shadow;
         return tb;
     }
 
@@ -2254,24 +2321,30 @@ public partial class MainWindow : Window
         }
     }
 
+    static void Ink(Word w, Brush b)
+    {
+        if (ReferenceEquals(w.Paint, b)) return;
+        w.Paint = b; foreach (var d in w.Ink!) d.ForegroundBrush = b;
+    }
+
     void PaintKaraoke(Line ln, double pos)
     {
         foreach (var w in ln.Words)
         {
-            if (w.Run == null) return;
-            if (pos >= w.End) { if (!ReferenceEquals(w.Run.Foreground, Brushes.White)) w.Run.Foreground = Brushes.White; }
-            else if (pos <= w.Start) { if (!ReferenceEquals(w.Run.Foreground, Dim)) w.Run.Foreground = Dim; }
+            if (w.Ink == null) return;
+            if (pos >= w.End) Ink(w, Brushes.White);
+            else if (pos <= w.Start) Ink(w, Dim);
             else
             {
                 double f = (pos - w.Start) / Math.Max(0.01, w.End - w.Start);
-                if (w.Run.Foreground is not LinearGradientBrush g || g.IsFrozen)
+                if (w.Paint is not LinearGradientBrush g || g.IsFrozen)
                 {
                     g = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
                     g.GradientStops.Add(new GradientStop(Colors.White, 0));
                     g.GradientStops.Add(new GradientStop(Colors.White, 0));
                     g.GradientStops.Add(new GradientStop(DimColor, 0));
                     g.GradientStops.Add(new GradientStop(DimColor, 1));
-                    w.Run.Foreground = g;
+                    Ink(w, g);
                 }
                 const double edge = 0.15;
                 g.GradientStops[1].Offset = Math.Clamp(f * (1 + edge) - edge, 0, 1);

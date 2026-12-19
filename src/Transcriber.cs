@@ -24,7 +24,10 @@ sealed class Transcriber : IDisposable
     readonly Queue<(string key, float[] pcm, double pos, bool fast)> _queue = new(); bool _fast;
     readonly SemaphoreSlim _work = new(0);
     WhisperFactory? _factory, _fastFactory; WhisperProcessor? _proc, _fastProc;
-    public bool Ready => _fastProc != null;
+    DateTime _fastUsed, _bigUsed; volatile bool _ready; int _fastN;
+    public bool Ready => _ready;
+    public bool On { get { lock (_lock) return _on; } }
+    public Action? Failed;                       // Whisper ne marche pas sur ce PC : le calage sur la voix prend le relais
     public string Status = "not loaded";
 
     // Fin de vie : les modèles (mémoire de whisper.cpp) ne sont libérés que lorsque plus aucun calcul ne tourne.
@@ -33,61 +36,63 @@ sealed class Transcriber : IDisposable
     readonly object _life = new();
     volatile bool _disposed; bool _workerStarted;
 
-    // les modèles sont téléchargés à part (voir Models.cs) : ici on ne fait que les ouvrir
-    public async Task Load(string fastPath, string? fullPath)
+    // Les modèles sont téléchargés à part (voir Models.cs). Ils ne sont ouverts que quand un morceau en a besoin, puis
+    // libérés : ouverts en permanence, ils occuperaient plus d'un Go de mémoire pour rien.
+    string _fastPath = ""; volatile string? _fullPath;
+    public void Load(string fastPath, string? fullPath)
     {
-        try
-        {
-            int threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
-            // petit modèle : sert à caler les paroles trouvées en ligne, en quelques secondes
-            var (ff, fp) = await Task.Run(() =>
-            {
-                var f = WhisperFactory.FromPath(fastPath);
-                return (f, f.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(threads).WithAudioContextSize(400).WithProbabilities().Build());
-            });
-            lock (_life)
-            {
-                if (_disposed) { fp.Dispose(); ff.Dispose(); return; }
-                _fastFactory = ff; _fastProc = fp; _workerStarted = true;
-            }
-            Log?.Invoke("Whisper: small model ready (alignment)");
-            _ = Task.Run(Worker);
-            // le grand modèle (environ 600 Mo en mémoire) n'est chargé que la première fois qu'un morceau sans paroles en ligne
-            // doit être écouté : beaucoup de sessions n'en ont jamais besoin
-            if (fullPath != null && File.Exists(fullPath)) _fullPath = fullPath;   // sinon OfferFull le donnera à son arrivée
-            _threads = threads;
-            Status = "ready"; Log?.Invoke($"Whisper ready ({threads} threads) — {WhisperFactory.GetRuntimeInfo()?.Trim()}");
-        }
-        catch (Exception ex) { Status = "error"; Log?.Invoke("Whisper: " + ex.Message); }
+        _fastPath = fastPath;
+        if (fullPath != null && File.Exists(fullPath)) _fullPath = fullPath;   // sinon OfferFull le donnera à son arrivée
+        lock (_life) { if (_disposed) return; _workerStarted = true; }
+        _ready = true; Status = "ready"; Log?.Invoke("Whisper ready (loaded only when a song needs it)");
+        _ = Task.Run(Worker);
     }
+    void Fail(Exception ex) { _ready = false; Status = "error"; Stop(); Log?.Invoke("Whisper: " + ex.Message); Failed?.Invoke(); }
 
-    // grand modèle : écrit les paroles des morceaux qu'aucune base n'a ; tant qu'il se charge (ou sans lui), le petit fait le travail
-    string? _fullPath; int _threads = 2, _fullLoading;
-    void EnsureFull()
+    // petit modèle : un quart des fils du processeur suffit à suivre la musique en direct, et coûte bien moins de calcul
+    static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8), FastThreads = Math.Clamp(Environment.ProcessorCount / 4, Math.Min(4, Math.Max(2, Environment.ProcessorCount / 2)), 8);
+
+    // ouvre le modèle demandé s'il ne l'est pas déjà (toujours sur le fil de calcul). Petit modèle : cale les paroles trouvées
+    // en ligne. Grand modèle : écrit celles qu'aucune base n'a ; sans lui, le petit fait le travail.
+    WhisperProcessor Get(bool fast)
     {
-        string? path = _fullPath;
-        if (path == null || _proc != null || _disposed || Interlocked.Exchange(ref _fullLoading, 1) == 1) return;
-        _ = Task.Run(() =>
+        string? full = _fullPath;
+        if (!fast && full != null)
         {
             try
             {
-                var f = WhisperFactory.FromPath(path);
-                var p = f.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(_threads).WithAudioContextSize(768).WithProbabilities().Build();
-                lock (_life)
+                if (_proc == null)
                 {
-                    if (_disposed) { p.Dispose(); f.Dispose(); return; }
-                    _factory = f; _proc = p;
+                    _factory = WhisperFactory.FromPath(full);
+                    _proc = _factory.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(Threads).WithAudioContextSize(768).WithProbabilities().Build();
+                    Log?.Invoke("Whisper: large model loaded");
                 }
-                Log?.Invoke("Whisper: large model ready");
+                _bigUsed = DateTime.UtcNow;
+                return _proc;
             }
-            catch (Exception ex) { _fullPath = null; Log?.Invoke("Whisper: large model unavailable: " + ex.Message); }
-        });
+            catch (Exception ex) { _fullPath = null; _factory?.Dispose(); _factory = null; Log?.Invoke("Whisper: large model unavailable: " + ex.Message); }
+        }
+        if (_fastProc == null)
+        {
+            _fastFactory = WhisperFactory.FromPath(_fastPath);
+            _fastProc = _fastFactory.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(FastThreads).WithAudioContextSize(400).WithProbabilities().Build();
+            Log?.Invoke("Whisper: small model loaded");
+        }
+        _fastUsed = DateTime.UtcNow;
+        return _fastProc;
+    }
+    // un modèle qui n'a pas servi depuis 45 s est retiré de la mémoire
+    void Trim()
+    {
+        var lim = DateTime.UtcNow.AddSeconds(-45);
+        if (_fastProc != null && _fastUsed < lim) { _fastProc.Dispose(); _fastFactory?.Dispose(); _fastProc = null; _fastFactory = null; Log?.Invoke("Whisper: small model released"); }
+        if (_proc != null && _bigUsed < lim) { _proc.Dispose(); _factory?.Dispose(); _proc = null; _factory = null; Log?.Invoke("Whisper: large model released"); }
     }
 
     // grand modèle arrivé après le petit (téléchargé en arrière-plan) : il servira au prochain morceau à écrire
-    public void OfferFull(string path) { if (_proc == null && File.Exists(path)) _fullPath = path; }
+    public void OfferFull(string path) { if (File.Exists(path)) _fullPath = path; }
 
-    public void Start(string key, bool fast = false) { lock (_lock) { _key = key; _on = true; _fast = fast; _buf.Clear(); _bufPos = -1; _queue.Clear(); } if (!fast) EnsureFull(); }
+    public void Start(string key, bool fast = false) { lock (_lock) { _key = key; _on = true; _fast = fast; _fastN = 0; _buf.Clear(); _bufPos = -1; _queue.Clear(); } _work.Release(); }
     public void Stop() { lock (_lock) { _on = false; _key = ""; _buf.Clear(); _bufPos = -1; _queue.Clear(); } }
     public bool Listening(string key) { lock (_lock) return _on && _key == key; }
 
@@ -146,15 +151,31 @@ sealed class Transcriber : IDisposable
     {
         while (!_disposed)
         {
-            await _work.WaitAsync();
+            bool woken = await _work.WaitAsync(_proc != null || _fastProc != null ? 15000 : Timeout.Infinite);
             if (_disposed) return;
-            (string key, float[] pcm, double pos, bool fast) job;
-            lock (_lock) { if (_queue.Count == 0) continue; job = _queue.Dequeue(); if (job.key != _key) continue; }
+            (string key, float[] pcm, double pos, bool fast) job = default; bool any = false, on, fastNow;
+            lock (_lock)
+            {
+                on = _on; fastNow = _fast;
+                if (_queue.Count > 0)
+                {
+                    job = _queue.Dequeue(); any = job.key == _key;
+                    // calage toujours pas trouvé après dix tranches (plus d'une minute) : on n'en écoute plus qu'une sur trois
+                    if (any && job.fast && ++_fastN > 10 && _fastN % 3 != 0) any = false;
+                }
+            }
+            try
+            {
+                Trim();
+                // un morceau vient de demander l'écoute : le modèle est chargé d'avance, pendant que la première tranche s'enregistre
+                if (!any) { if (woken && on) Get(fastNow); continue; }
+            }
+            catch (Exception ex) { Fail(ex); return; }
             var t0 = DateTime.UtcNow;
             var segs = new List<Seg>();
             try
             {
-                var proc = job.fast || _proc == null ? _fastProc! : _proc;
+                var proc = Get(job.fast);
                 await foreach (var s in proc.ProcessAsync(job.pcm))
                 {
                     if (s.Probability < .3f || Junk.IsMatch(s.Text)) continue;

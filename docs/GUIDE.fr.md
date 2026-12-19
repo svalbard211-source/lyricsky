@@ -42,7 +42,7 @@ Tout tourne sur votre PC. LyricSky n'a ni compte, ni statistiques, ni serveur à
 
 Pour caler les paroles sur la voix, LyricSky écoute la sortie son de votre PC (tout le son, pas seulement l'appli de musique). Ce son est analysé en mémoire puis oublié : il n'est jamais enregistré ni envoyé. Avec Whisper, en revanche, **les mots que Whisper entend** dans un morceau sans paroles en ligne sont écrits comme paroles et gardés dans le cache local ; si une vidéo ou un appel passe en même temps, ses mots peuvent s'y retrouver. Le bouton haut-parleur, en haut à droite de la fenêtre, coupe complètement l'écoute (les paroles suivent alors seulement l'horloge du lecteur). Une vidéo ou un appel en même temps peut aussi fausser le calage.
 
-LyricSky garde ses réglages, les paroles déjà trouvées ou entendues (les 3 000 morceaux les plus récents) et les modèles de voix dans `%LOCALAPPDATA%\LyricSky`. La désinstallation supprime ce dossier.
+LyricSky garde ses réglages, les paroles déjà trouvées ou entendues (les 3 000 morceaux les plus récents), la liste des morceaux dont le calage est déjà vérifié et les modèles de voix dans `%LOCALAPPDATA%\LyricSky`. La désinstallation supprime ce dossier.
 
 Aucun journal n'est écrit par défaut. Pour en obtenir un (pour signaler un bug), lancez `LyricSky.exe --log` ; le journal (il contient les titres écoutés) va dans `%LOCALAPPDATA%\LyricSky\logs`.
 
@@ -53,7 +53,7 @@ En plus du petit modèle de voix qu'il contient, LyricSky se sert de trois modè
 - **Whisper** (OpenAI, small et large-v3-turbo) pour entendre les mots, caler les paroles mot par mot et écrire celles des morceaux qui n'en ont pas en ligne. Whisper demande un processeur avec **AVX2** (la plupart des PC de ces dix dernières années ; certains Pentium et Celeron ne l'ont pas) ; sans lui, Whisper n'est tout simplement pas téléchargé.
 - **Kim Vocal 2** (Kimberley Jensen, du projet Ultimate Vocal Remover, 67 Mo), un détecteur de voix plus précis. Il n'a pas de licence publiée : LyricSky ne l'inclut donc jamais et le prend toujours dans la publication publique de ses auteurs.
 
-S'il manque encore un modèle (version portable, pas d'Internet pendant l'installation), LyricSky le télécharge tout seul en arrière-plan, avec une petite ligne d'avancement dans la fenêtre qui ne gêne jamais, et réessaie plus tard en cas d'échec. En attendant, il marche avec son modèle inclus. Chaque fichier vient d'une version figée (jamais d'une branche qui bouge) et est vérifié par sa taille et une empreinte SHA-256 écrite dans le code de LyricSky avant usage. Les modèles tournent sur le processeur : sur un portable, le ventilateur peut se faire entendre pendant qu'un morceau est transcrit.
+S'il manque encore un modèle (version portable, pas d'Internet pendant l'installation), LyricSky le télécharge tout seul en arrière-plan, avec une petite ligne d'avancement dans la fenêtre qui ne gêne jamais, et réessaie plus tard en cas d'échec. En attendant, il marche avec son modèle inclus. Chaque fichier vient d'une version figée (jamais d'une branche qui bouge) et est vérifié par sa taille et une empreinte SHA-256 écrite dans le code de LyricSky avant usage. Les modèles tournent sur le processeur : sur un portable, le ventilateur peut se faire entendre pendant qu'un morceau est transcrit. Ils ne sont chargés que lorsqu'un morceau en a besoin, puis retirés de la mémoire ; un morceau dont le calage est confirmé n'est plus réécouté.
 
 ## En cas de souci
 

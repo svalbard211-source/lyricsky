@@ -37,24 +37,29 @@
 
     <Grid x:Name="Card">
         <!-- fond : pochette floutée + voile sombre -->
-        <Rectangle x:Name="BaseFill" Fill="#F0141418"/>
-        <Image x:Name="BgImage" Stretch="UniformToFill" Margin="-40" Opacity="0.9">
-            <Image.Effect>
-                <BlurEffect Radius="45" KernelType="Gaussian"/>
-            </Image.Effect>
-        </Image>
         <!-- plein écran : fond flouté calculé une seule fois (pas de flou recalculé à chaque image) -->
         <Image x:Name="KBg" Stretch="UniformToFill" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
             <Image.RenderTransform><ScaleTransform x:Name="KBgScale" ScaleX="1.06" ScaleY="1.06"/></Image.RenderTransform>
         </Image>
-        <Rectangle x:Name="Veil">
-            <Rectangle.Fill>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#99000000" Offset="0"/>
-                    <GradientStop Color="#C8000000" Offset="1"/>
-                </LinearGradientBrush>
-            </Rectangle.Fill>
-        </Rectangle>
+        <!-- petite fenêtre : ces trois couches sont gardées toutes faites par la carte graphique (CacheMode),
+             le flou n'est refait que si la pochette ou la taille change -->
+        <Grid x:Name="Backdrop" ClipToBounds="True">
+            <Grid.CacheMode><BitmapCache x:Name="BackdropCache"/></Grid.CacheMode>
+            <Rectangle x:Name="BaseFill" Fill="#F0141418"/>
+            <Image x:Name="BgImage" Stretch="UniformToFill" Margin="-40" Opacity="0.9">
+                <Image.Effect>
+                    <BlurEffect Radius="45" KernelType="Gaussian"/>
+                </Image.Effect>
+            </Image>
+            <Rectangle x:Name="Veil">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#99000000" Offset="0"/>
+                        <GradientStop Color="#C8000000" Offset="1"/>
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+        </Grid>
         <Border x:Name="Outline" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="14"/>
         <!-- mode animé : le décor du plein écran, en petit (page web dessinée dans la fenêtre) -->
         <Grid x:Name="MiniHost" Visibility="Collapsed"/>
@@ -89,11 +94,11 @@
                 <Grid Grid.Column="2" VerticalAlignment="Stretch" MinWidth="90">
                     <!-- petites barres qui bougent avec la musique -->
                     <StackPanel x:Name="Bars" Orientation="Horizontal" Height="28" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,4,0">
-                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#9B5CFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#9B5CFF"/></Rectangle.Effect></Rectangle>
-                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#C34BFF" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#C34BFF"/></Rectangle.Effect></Rectangle>
-                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#EF448C" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#EF448C"/></Rectangle.Effect></Rectangle>
-                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF6B6B" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF6B6B"/></Rectangle.Effect></Rectangle>
-                        <Rectangle Width="4.5" RadiusX="2.25" RadiusY="2.25" Fill="#FF9A46" VerticalAlignment="Bottom" Height="4" Margin="1.5,0"><Rectangle.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF9A46"/></Rectangle.Effect></Rectangle>
+                        <local:Bar Width="4.5" Height="28" Fill="#9B5CFF" Margin="1.5,0"><local:Bar.Glow><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#9B5CFF"/></local:Bar.Glow></local:Bar>
+                        <local:Bar Width="4.5" Height="28" Fill="#C34BFF" Margin="1.5,0"><local:Bar.Glow><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#C34BFF"/></local:Bar.Glow></local:Bar>
+                        <local:Bar Width="4.5" Height="28" Fill="#EF448C" Margin="1.5,0"><local:Bar.Glow><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#EF448C"/></local:Bar.Glow></local:Bar>
+                        <local:Bar Width="4.5" Height="28" Fill="#FF6B6B" Margin="1.5,0"><local:Bar.Glow><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF6B6B"/></local:Bar.Glow></local:Bar>
+                        <local:Bar Width="4.5" Height="28" Fill="#FF9A46" Margin="1.5,0"><local:Bar.Glow><DropShadowEffect ShadowDepth="0" BlurRadius="8" Opacity="0.7" Color="#FF9A46"/></local:Bar.Glow></local:Bar>
                     </StackPanel>
                 </Grid>
             </Grid>

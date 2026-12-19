@@ -22,6 +22,7 @@ class Spectrum
     // le son brut (gauche, droite) tel qu'il sort, pour qui veut l'écouter aussi (calage des paroles)
     public event Action<float[], float[], int, int>? Raw;
     public string? Error { get; private set; }
+    public bool Analysing = true;   // faux = personne n'affiche le spectre : on transmet le son brut sans calculer la transformée de Fourier
 
     // Interrupteur de l'utilisateur : faux = le son du PC n'est jamais écouté (aucune capture ne démarre).
     public bool Enabled { get; set; } = true;
@@ -80,6 +81,7 @@ class Spectrum
             }
             try { Raw(L, R, frames, f.SampleRate); } catch { }
         }
+        if (!Analysing) return;
         for (int i = 0; i < frames; i++)
         {
             float v = 0; int o = i * bps * ch;
