@@ -1302,12 +1302,15 @@ public partial class MainWindow : Window
                 string n = Norm(ws[k]); if (n.Length >= 3) lyr.Add((n, t));
             }
         }
-        int heard = 0;
+        int heard = 0, known = 0;
         foreach (var sg in segs) foreach (var w in sg.Words)
         {
             string n = Norm(w.Text); if (n.Length < 3) continue; heard++;
+            int before = _alignDeltas.Count;
             foreach (var (lw, lt) in lyr) if (lw == n && Math.Abs(w.Start - lt) < 10) _alignDeltas.Add(w.Start - lt);
+            if (_alignDeltas.Count > before) known++;
         }
+        if (known >= 3) _tr?.KeepLanguage(key);
         _alignWords += heard;
         if (_alignDeltas.Count < 6) { Log($"word alignment: {_alignWords} words heard, {_alignDeltas.Count} matched, not enough yet"); return; }
         // le décalage où le plus de mots tombent d'accord (à 0,15 s près), puis la médiane de ces mots-là

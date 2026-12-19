@@ -92,7 +92,22 @@ sealed class Transcriber : IDisposable
     // grand modèle arrivé après le petit (téléchargé en arrière-plan) : il servira au prochain morceau à écrire
     public void OfferFull(string path) { if (File.Exists(path)) _fullPath = path; }
 
-    public void Start(string key, bool fast = false) { lock (_lock) { _key = key; _on = true; _fast = fast; _fastN = 0; _buf.Clear(); _bufPos = -1; _queue.Clear(); } _work.Release(); }
+    public void Start(string key, bool fast = false) { lock (_lock) { _key = key; _on = true; _fast = fast; _fastN = 0; _lang = null; _buf.Clear(); _bufPos = -1; _queue.Clear(); } _work.Release(); }
+    // Langue du morceau, retenue dès que des mots entendus sont bien ceux des paroles : la chercher à chaque tranche coûte quatre
+    // fois le reste du calcul. Trois tranches vides de suite et on la cherche à nouveau.
+    string? _lang, _heardLang; int _empty;
+    public void KeepLanguage(string key) { lock (_lock) if (_key == key) _lang ??= _heardLang; }
+
+    // Le son capté suit le volume de l'appli de musique : réglée bas, Whisper n'entendait que du silence. Il est remonté au même
+    // niveau pour tous. Rien du tout (volume à zéro) : pas de calcul.
+    static bool Loud(float[] pcm)
+    {
+        float peak = 0; foreach (var v in pcm) peak = Math.Max(peak, Math.Abs(v));
+        if (peak < 1e-4f) return false;
+        float g = .6f / peak; for (int i = 0; i < pcm.Length; i++) pcm[i] *= g;
+        return true;
+    }
+
     public void Stop() { lock (_lock) { _on = false; _key = ""; _buf.Clear(); _bufPos = -1; _queue.Clear(); } }
     public bool Listening(string key) { lock (_lock) return _on && _key == key; }
 
@@ -172,13 +187,17 @@ sealed class Transcriber : IDisposable
             }
             catch (Exception ex) { Fail(ex); return; }
             var t0 = DateTime.UtcNow;
-            var segs = new List<Seg>();
+            var segs = new List<Seg>(); string? spoken = null;
             try
             {
+                if (!Loud(job.pcm)) continue;
                 var proc = Get(job.fast);
+                string? lang; lock (_lock) lang = job.fast && job.key == _key ? _lang : null;
+                proc.ChangeLanguage(lang ?? "auto");
                 await foreach (var s in proc.ProcessAsync(job.pcm))
                 {
                     if (s.Probability < .3f || Junk.IsMatch(s.Text)) continue;
+                    spoken ??= s.Language;
                     var words = new List<W>();
                     foreach (var tk in s.Tokens ?? Array.Empty<WhisperToken>())
                     {
@@ -203,6 +222,11 @@ sealed class Transcriber : IDisposable
             }
             catch (Exception ex) { Log?.Invoke("Whisper: " + ex.Message); continue; }
             Log?.Invoke($"Whisper: {job.pcm.Length / SR} s of sound transcribed in {(DateTime.UtcNow - t0).TotalSeconds:0.0} s, {segs.Count} lines (at {job.pos:0.0} s)");
+            lock (_lock)
+            {
+                if (segs.Count > 0) { _empty = 0; _heardLang = spoken; }
+                else if (++_empty >= 3 && job.key == _key) { _empty = 0; _lang = null; }
+            }
             if (segs.Count > 0) Got?.Invoke(job.key, segs);
         }
     }
