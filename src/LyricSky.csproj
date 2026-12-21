@@ -15,7 +15,7 @@
     <Description>Synced lyrics for whatever is playing on Windows, with a 3D karaoke full screen.</Description>
     <Authors>LyricSky contributors</Authors>
     <Copyright>Copyright (c) LyricSky contributors</Copyright>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <RepositoryUrl>https://github.com/svalbard211-source/lyricsky</RepositoryUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <!-- pas de .pdb ni de documentation XML des paquets dans le dossier publié -->

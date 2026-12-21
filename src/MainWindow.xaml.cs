@@ -84,6 +84,8 @@ public partial class MainWindow : Window
         DpiChanged += (_, e) => BackdropCache.RenderAtScale = e.NewDpi.DpiScaleX;
         SourceInitialized += (_, _) => MiniRender();
         Card.SizeChanged += (_, _) => UpdateClip();
+        // écran débranché ou résolution changée : la fenêtre revient en partie sur un écran
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { if (!_karaoke && WindowState == WindowState.Normal) { FreeMove.Rescue(this); SaveSettings(); } });
         MouseLeftButtonDown += OnMouseDown;
         Grip.MouseLeftButtonDown += OnGripDown;
         _timer.Tick += async (_, _) => await Tick();
@@ -146,8 +148,8 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is FrameworkElement fe && (fe == Grip || fe.TemplatedParent is System.Windows.Controls.Button)) return;
         if (_karaoke) return; // en plein écran la fenêtre ne se déplace pas
-        try { DragMove(); } catch { }
-        SaveSettings();
+        e.Handled = true;
+        FreeMove.Drag(this, SaveSettings);
     }
 
     // redimensionnement par la petite poignée en bas à droite
@@ -790,9 +792,9 @@ public partial class MainWindow : Window
     {
         var wa = SystemParameters.WorkArea;
         if (_settings.Left is double l && _settings.Top is double t &&
-            l > SystemParameters.VirtualScreenLeft - 50 && l < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 50 &&
-            t > SystemParameters.VirtualScreenTop - 50 && t < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 50)
-        { Left = l; Top = t; }
+            l > SystemParameters.VirtualScreenLeft - 20000 && l < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth + 20000 &&
+            t > SystemParameters.VirtualScreenTop - 20000 && t < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight + 20000)
+        { Left = l; Top = t; FreeMove.Rescue(this); }   // place gardée, même à moitié hors de l'écran ; un dixième reste visible
         else { Left = wa.Right - Width - 24; Top = wa.Bottom - Height - 24; }
         UpdateClip();
         BackdropCache.RenderAtScale = VisualTreeHelper.GetDpi(this).DpiScaleX;   // même finesse que l'écran : rien ne change à l'œil
