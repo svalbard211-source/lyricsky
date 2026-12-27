@@ -875,7 +875,7 @@ public partial class MainWindow : Window
         if (_playing) _lastPlayingAt = DateTime.UtcNow;
         bool needed = _karaoke || _miniReady || _edges.On;
         _spec.Analysing = needed;
-        bool listening = _tr?.On == true || (_vs != null && _tr?.Ready != true);
+        bool listening = _tr?.On == true || (_vs != null && _tr?.Ready != true && _regime != NoListening);
         if (needed || listening) _soundNeededAt = DateTime.UtcNow;
         if (_playing && !_spec.Running && (listening || needed)) _spec.Start();
         else if (_spec.Running && DateTime.UtcNow - _soundNeededAt > TimeSpan.FromSeconds(10)) { _spec.Stop(); Log("sound capture paused: not needed"); }
@@ -932,6 +932,7 @@ public partial class MainWindow : Window
         try
         {
             var session = PickSession();
+            Regime();
             IdleListening();
             if (session == null)
             {
@@ -1121,7 +1122,7 @@ public partial class MainWindow : Window
         var t0 = DateTime.UtcNow;
         SetMessage("");
         var cached = ReadLyricsCache(key);
-        if (cached != null) { ApplyLyrics(key, cached, t0); return; }
+        if (cached != null) { if (cached.Synced != null || cached.Instrumental || !Listen(key)) ApplyLyrics(key, cached, t0); return; }
         _ = SearchingLater(key);
         string cleanTitle = CleanTitle(title);
         string mainArtist = Regex.Split(artist, @"\s*(?:,|&| feat\.? | ft\.? | x )\s*", RegexOptions.IgnoreCase)[0].Trim();
@@ -1250,6 +1251,32 @@ public partial class MainWindow : Window
         MiniHost.Visibility = Visibility.Collapsed; Main.Visibility = Visibility.Visible;
     }
 
+    // ---------- ce que l'écoute a le droit de prendre au processeur ----------
+    // Plein écran : tout (c'est le spectacle). Petite fenêtre : seulement un calage court, avec le petit modèle et deux fils ;
+    // jamais l'écriture de paroles à l'oreille (elle prenait la moitié du processeur pendant toute la chanson). Un jeu tourne :
+    // plus rien du tout. Ce qui a été remis à plus tard est repris si l'affichage change pendant le même morceau.
+    const int NoListening = 0, ShortAlign = 1, FullListening = 2;
+    const int MiniSlices = 8;   // tranches écoutées au plus par morceau en petite fenêtre
+    volatile int _regime = ShortAlign; bool _game; DateTime _gameCheck = DateTime.MinValue;
+    string _wantListen = "", _wantAlign = ""; int _slices; double _listenFrom; readonly HashSet<string> _alignTried = new();
+    void Regime()
+    {
+        if (DateTime.UtcNow - _gameCheck > TimeSpan.FromSeconds(5))
+        {
+            _gameCheck = DateTime.UtcNow; bool g = Game.Running(_karaoke);
+            if (g != _game) { _game = g; Log(g ? "a game is running: no listening" : "no game any more: listening allowed"); }
+        }
+        int r = _karaoke ? FullListening : _game ? NoListening : ShortAlign;
+        if (_tr != null) _tr.Light = r != FullListening;
+        if (r == _regime) return;
+        _regime = r;
+        if (r != FullListening && _listenKey != "") { _wantListen = _listenKey; _listenKey = ""; _tr?.Stop(); }
+        if (r == NoListening && _alignKey != "") { _wantAlign = _alignKey; _alignKey = ""; _tr?.Stop(); }
+        if (_trackKey == "") return;
+        if (r == FullListening && _wantListen == _trackKey && _listenKey == "") Listen(_trackKey);
+        else if (r != NoListening && _wantAlign == _trackKey && _alignKey == "" && _isSynced) StartAlign(_trackKey);
+    }
+
     // ---------- paroles à l'écoute (Whisper), pour les morceaux qu'aucune base n'a ----------
     Transcriber? _tr;
     readonly List<Transcriber.Seg> _trSegs = new(); string _listenKey = "";
@@ -1261,6 +1288,7 @@ public partial class MainWindow : Window
         tr.Now = SharedNow;
         tr.Got = (key, segs) => Dispatcher.BeginInvoke(() => OnHeard(key, segs));
         tr.Failed = () => Dispatcher.BeginInvoke(() => { _alignKey = ""; _listenKey = ""; StartVoiceSync(); });
+        tr.Sliced = key => Dispatcher.BeginInvoke(() => Sliced(key));
         _tr = tr;
         _spec.Raw += tr.Feed;
         tr.Load(Models.PathOf(Models.WhisperSmall), Models.IsReady(Models.WhisperTurbo) ? Models.PathOf(Models.WhisperTurbo) : null);
@@ -1269,6 +1297,9 @@ public partial class MainWindow : Window
     bool Listen(string key)
     {
         if (_tr == null || !_tr.Ready || !_settings.Listen) return false;
+        _wantListen = key;
+        if (_regime != FullListening) return false;   // petite fenêtre : écrites plus tard, si le plein écran s'ouvre pendant ce morceau
+        _listenFrom = Current();
         _trSegs.Clear(); _alignKey = ""; _listenKey = key;
         _tr.Start(key); _spec.Start();
         Log($"no synced lyrics online: listening to the song with Whisper ({_tr.Status})");
@@ -1284,9 +1315,18 @@ public partial class MainWindow : Window
     void StartAlign(string key)
     {
         if (_tr == null || !_tr.Ready || !_settings.Listen) return;
+        _wantAlign = key;
+        if (_regime == NoListening || (_regime == ShortAlign && _alignTried.Contains(AlignId(key)))) return;
+        _slices = 0;
         _alignKey = key; _listenKey = ""; _alignDeltas.Clear(); _alignWords = 0; _alignConfirmed = 0; _alignPrev = double.NaN;
         _tr.Start(key, true); _spec.Start();
         Log($"word alignment: listening to {_title}");
+    }
+    // petite fenêtre : toujours rien de sûr après quelques tranches, on laisse les paroles comme elles sont
+    void Sliced(string key)
+    {
+        if (key != _alignKey || _regime != ShortAlign || ++_slices < MiniSlices) return;
+        Log("word alignment: not found, listening stopped"); _alignTried.Add(AlignId(key)); _alignKey = _wantAlign = ""; _tr?.Stop();
     }
     void Align(string key, List<Transcriber.Seg> segs)
     {
@@ -1339,7 +1379,7 @@ public partial class MainWindow : Window
             if (_alignDone.Count >= 2000) _alignDone.Clear();   // la liste ne grossit pas sans fin sur une très longue session
             _alignDone.Add(AlignId(key));
             try { Directory.CreateDirectory(AppInfo.DataDir); File.WriteAllText(AlignDonePath, JsonSerializer.Serialize(_alignDone)); } catch { }
-            _alignKey = ""; _tr?.Stop();
+            _alignKey = _wantAlign = ""; _tr?.Stop();
         }
     }
 
@@ -1360,7 +1400,7 @@ public partial class MainWindow : Window
         double heard = _trSegs[^1].End;
         Log($"lyrics by listening: {_lines.Count} lines up to {heard:0} s of {_duration:0} s");
         // le morceau a été entendu presque en entier : ses paroles sont gardées, la prochaine fois elles seront là dès le début
-        if (_durKnown && _duration > 0 && heard >= _duration * .8) WriteLyricsCache(key, new Lyrics(lrc, null, false, _duration, HeardSource));
+        if (_durKnown && _duration > 0 && _listenFrom < 15 && heard >= _duration * .8) WriteLyricsCache(key, new Lyrics(lrc, null, false, _duration, HeardSource));
     }
 
     async Task SearchingLater(string key)
@@ -1543,7 +1583,7 @@ public partial class MainWindow : Window
         vs.Active = () =>
         {
             if (_trackKey != _vsGateKey) { _vsGateKey = _trackKey; _vsPauseUntil = DateTime.MinValue; }
-            return DateTime.UtcNow >= _vsPauseUntil;
+            return _regime != NoListening && DateTime.UtcNow >= _vsPauseUntil;
         };
         var old = _vs;
         if (old != null) { _spec.Raw -= old.Feed; old.Dispose(); }   // libéré dès que l'analyse en cours est finie
@@ -1769,7 +1809,7 @@ public partial class MainWindow : Window
     void Pace()
     {
         bool min = !_karaoke && WindowState == WindowState.Minimized;
-        bool rest = !_karaoke && !_edges.On && !_miniReady && (min || (!_playing && !_hover && _barH.All(h => h < 4.05)));
+        bool rest = !_karaoke && !_edges.On && !_miniReady && (min || _game || (!_playing && !_hover && _barH.All(h => h < 4.05)));
         if (rest)
         {
             var every = TimeSpan.FromMilliseconds(min ? 200 : 33);

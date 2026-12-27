@@ -26,7 +26,11 @@ sealed class Transcriber : IDisposable
     WhisperFactory? _factory, _fastFactory; WhisperProcessor? _proc, _fastProc;
     DateTime _fastUsed, _bigUsed; volatile bool _ready; int _fastN;
     public bool Ready => _ready;
+    CancellationTokenSource _cut = new();        // annulé dès que le morceau change ou que l'écoute s'arrête : une tranche devenue inutile n'est pas finie
+    // Petite fenêtre : le calage se contente de deux fils et ne garde jamais de tranche en retard. Plein écran : tout ce qu'il faut.
+    public volatile bool Light = true;
     public bool On { get { lock (_lock) return _on; } }
+    public Action<string>? Sliced;               // une tranche est finie, qu'on y ait entendu des mots ou non
     public Action? Failed;                       // Whisper ne marche pas sur ce PC : le calage sur la voix prend le relais
     public string Status = "not loaded";
 
@@ -50,7 +54,9 @@ sealed class Transcriber : IDisposable
     void Fail(Exception ex) { _ready = false; Status = "error"; Stop(); Log?.Invoke("Whisper: " + ex.Message); Failed?.Invoke(); }
 
     // petit modèle : un quart des fils du processeur suffit à suivre la musique en direct, et coûte bien moins de calcul
-    static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8), FastThreads = Math.Clamp(Environment.ProcessorCount / 4, Math.Min(4, Math.Max(2, Environment.ProcessorCount / 2)), 8);
+    static readonly int Threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8), FullFastThreads = Math.Clamp(Environment.ProcessorCount / 4, Math.Min(4, Math.Max(2, Environment.ProcessorCount / 2)), 8);
+    int FastThreads => Light ? 2 : FullFastThreads;
+    int _fastBuilt;   // nombre de fils du petit modèle en service
 
     // ouvre le modèle demandé s'il ne l'est pas déjà (toujours sur le fil de calcul). Petit modèle : cale les paroles trouvées
     // en ligne. Grand modèle : écrit celles qu'aucune base n'a ; sans lui, le petit fait le travail.
@@ -72,10 +78,12 @@ sealed class Transcriber : IDisposable
             }
             catch (Exception ex) { _fullPath = null; _factory?.Dispose(); _factory = null; Log?.Invoke("Whisper: large model unavailable: " + ex.Message); }
         }
+        int threads = FastThreads;
+        if (_fastProc != null && _fastBuilt != threads) { _fastProc.Dispose(); _fastProc = null; }   // on vient de changer d'affichage
         if (_fastProc == null)
         {
-            _fastFactory = WhisperFactory.FromPath(_fastPath);
-            _fastProc = _fastFactory.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(FastThreads).WithAudioContextSize(400).WithProbabilities().Build();
+            _fastFactory ??= WhisperFactory.FromPath(_fastPath);
+            _fastProc = _fastFactory.CreateBuilder().WithLanguage("auto").WithTokenTimestamps().WithThreads(threads).WithAudioContextSize(400).WithProbabilities().Build(); _fastBuilt = threads;
             Log?.Invoke("Whisper: small model loaded");
         }
         _fastUsed = DateTime.UtcNow;
@@ -92,10 +100,10 @@ sealed class Transcriber : IDisposable
     // grand modèle arrivé après le petit (téléchargé en arrière-plan) : il servira au prochain morceau à écrire
     public void OfferFull(string path) { if (File.Exists(path)) _fullPath = path; }
 
-    public void Start(string key, bool fast = false) { lock (_lock) { _key = key; _on = true; _fast = fast; _fastN = 0; _lang = null; _buf.Clear(); _bufPos = -1; _queue.Clear(); } _work.Release(); }
+    public void Start(string key, bool fast = false) { lock (_lock) { Abort(); _key = key; _on = true; _fast = fast; _fastN = 0; _lang = null; _buf.Clear(); _bufPos = -1; _queue.Clear(); _busy = false; } _work.Release(); }
     // Langue du morceau, retenue dès que des mots entendus sont bien ceux des paroles : la chercher à chaque tranche coûte quatre
     // fois le reste du calcul. Trois tranches vides de suite et on la cherche à nouveau.
-    string? _lang, _heardLang; int _empty;
+    string? _lang, _heardLang; int _empty; bool _busy;
     public void KeepLanguage(string key) { lock (_lock) if (_key == key) _lang ??= _heardLang; }
 
     // Le son capté suit le volume de l'appli de musique : réglée bas, Whisper n'entendait que du silence. Il est remonté au même
@@ -108,7 +116,8 @@ sealed class Transcriber : IDisposable
         return true;
     }
 
-    public void Stop() { lock (_lock) { _on = false; _key = ""; _buf.Clear(); _bufPos = -1; _queue.Clear(); } }
+    void Abort() { _cut.Cancel(); _cut = new(); }
+    public void Stop() { lock (_lock) { Abort(); _on = false; _key = ""; _buf.Clear(); _bufPos = -1; _queue.Clear(); _busy = false; } }
     public bool Listening(string key) { lock (_lock) return _on && _key == key; }
 
     // le son du PC, tel qu'il sort : ramené en mono à 16 kHz et rangé avec sa position dans le morceau
@@ -120,6 +129,7 @@ sealed class Transcriber : IDisposable
         {
             if (!_on || key != _key) return;
             if (!playing) return;
+            if (Light && _busy) { _buf.Clear(); _bufPos = -1; return; }   // une tranche à la fois : on ne prend jamais de retard
             double blockStart = pos - (double)n / rate;
             // saut dans le morceau (ou reprise après une pause) : la tranche en cours est transcrite telle quelle, et on repart d'ici
             if (_bufPos >= 0 && Math.Abs(blockStart - (_bufPos + _buf.Count / (double)SR)) > 1.5) Flush(4);
@@ -146,12 +156,12 @@ sealed class Transcriber : IDisposable
             if (e < low) { low = e; best = s + win / 2; }
         }
         var pcm = _buf.GetRange(0, best).ToArray();
-        _queue.Enqueue((_key, pcm, _bufPos, _fast)); _work.Release();
+        _busy = true; _queue.Enqueue((_key, pcm, _bufPos, _fast)); _work.Release();
         _buf.RemoveRange(0, best); _bufPos += best / (double)SR;
     }
     void Flush(double minSec)
     {
-        if (_buf.Count >= minSec * SR) { _queue.Enqueue((_key, _buf.ToArray(), _bufPos, _fast)); _work.Release(); }
+        if (_buf.Count >= minSec * SR) { _busy = true; _queue.Enqueue((_key, _buf.ToArray(), _bufPos, _fast)); _work.Release(); }
         _buf.Clear(); _bufPos = -1;
     }
 
@@ -168,16 +178,17 @@ sealed class Transcriber : IDisposable
         {
             bool woken = await _work.WaitAsync(_proc != null || _fastProc != null ? 15000 : Timeout.Infinite);
             if (_disposed) return;
-            (string key, float[] pcm, double pos, bool fast) job = default; bool any = false, on, fastNow;
+            (string key, float[] pcm, double pos, bool fast) job = default; bool any = false, on, fastNow; CancellationToken cut;
             lock (_lock)
             {
-                on = _on; fastNow = _fast;
+                on = _on; fastNow = _fast; cut = _cut.Token;
                 if (_queue.Count > 0)
                 {
                     job = _queue.Dequeue(); any = job.key == _key;
                     // calage toujours pas trouvé après dix tranches (plus d'une minute) : on n'en écoute plus qu'une sur trois
                     if (any && job.fast && ++_fastN > 10 && _fastN % 3 != 0) any = false;
                 }
+                if (!any && _queue.Count == 0) _busy = false;
             }
             try
             {
@@ -194,7 +205,7 @@ sealed class Transcriber : IDisposable
                 var proc = Get(job.fast);
                 string? lang; lock (_lock) lang = job.fast && job.key == _key ? _lang : null;
                 proc.ChangeLanguage(lang ?? "auto");
-                await foreach (var s in proc.ProcessAsync(job.pcm))
+                await foreach (var s in proc.ProcessAsync(job.pcm, cut))
                 {
                     if (s.Probability < .3f || Junk.IsMatch(s.Text)) continue;
                     spoken ??= s.Language;
@@ -220,7 +231,10 @@ sealed class Transcriber : IDisposable
                     if (line.Count > 0) segs.Add(new Seg(line[0].Start, line[^1].End, line));
                 }
             }
+            catch (OperationCanceledException) { continue; }
             catch (Exception ex) { Log?.Invoke("Whisper: " + ex.Message); continue; }
+            finally { lock (_lock) if (_queue.Count == 0) _busy = false; }
+            if (cut.IsCancellationRequested) continue;
             Log?.Invoke($"Whisper: {job.pcm.Length / SR} s of sound transcribed in {(DateTime.UtcNow - t0).TotalSeconds:0.0} s, {segs.Count} lines (at {job.pos:0.0} s)");
             lock (_lock)
             {
@@ -228,6 +242,7 @@ sealed class Transcriber : IDisposable
                 else if (++_empty >= 3 && job.key == _key) { _empty = 0; _lang = null; }
             }
             if (segs.Count > 0) Got?.Invoke(job.key, segs);
+            Sliced?.Invoke(job.key);
         }
     }
 
